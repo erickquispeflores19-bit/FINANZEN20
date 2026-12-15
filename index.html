@@ -16,7 +16,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
          signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, doc, setDoc, getDoc, collection,
-         getDocs, deleteDoc, updateDoc, query, where }
+         getDocs, deleteDoc, updateDoc, query, where, runTransaction }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytes, getDownloadURL }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
@@ -43,7 +43,7 @@ window._fbFns  = {
   signOut,
   onAuthStateChanged,
   doc, setDoc, getDoc, collection,
-  getDocs, deleteDoc, updateDoc, query, where,
+  getDocs, deleteDoc, updateDoc, query, where, runTransaction,
   ref, uploadBytes, getDownloadURL
 };
 
@@ -2638,6 +2638,8 @@ window._fbLoadUserData = async function(uid) {
       presupuestos = data.presupuestos || {};
       metas        = data.metas        || [];
       prestamos    = data.prestamos    || [];
+      // 🤖 Todo lo de Claude que llega con el documento ya está "visto" (si después se borra aquí, no vuelve).
+      claudeVistos = [...new Set([...(data.claudeVistos || []), ...txs.filter(t => t && t.hechoEn === 'claude' && t.claudeCodigo).map(t => t.claudeCodigo)])].slice(-2000);
       if (typeof data.monedaIdx === 'number' && data.monedaIdx >= 0) monedaConfig = MONEDAS[data.monedaIdx];
       // Mostrar resumen de carga en pantalla
       setTimeout(()=>{
@@ -2652,7 +2654,7 @@ window._fbLoadUserData = async function(uid) {
       accounts=[]; txs=[]; transfers=[]; creditCards=[]; ccMovs=[];
       catIngresos=['Sueldo','Freelance','Negocio','Venta','Bono','Alquiler cobrado','Transferencia recibida','Otro'];
       catGastos=['Alimentación','Vivienda/Alquiler','Transporte','Salud','Educación','Entretenimiento','Ropa','Servicios','Deuda/Cuota','Tecnología','Viajes','Mascotas','Otro'];
-      presupuestos={}; metas=[]; prestamos=[];
+      presupuestos={}; metas=[]; prestamos=[]; claudeVistos=[];
       // Avisar que el documento no existe
       setTimeout(()=>{
         const el = document.getElementById('_saveIndicator');
@@ -2713,18 +2715,22 @@ window._fbSaveUserData = async function() {
     toast('⚠️ No se pudo guardar: sesión no conectada a Firebase','err');
     return;
   }
-  const { doc, setDoc } = window._fbFns;
+  const { doc, runTransaction } = window._fbFns;
   const db = window._fbDb;
+  const uidGuardar = window._fbCurrentUID;
+  let byteSize = 0;
+  function armarDatos() {
   const data = {
     accounts, txs, transfers, creditCards, ccMovs,
     catIngresos, catGastos, presupuestos, metas, prestamos, inversiones,
+    claudeVistos,
     monedaIdx: MONEDAS.indexOf(monedaConfig) >= 0 ? MONEDAS.indexOf(monedaConfig) : 0,
-    uid: window._fbCurrentUID,
+    uid: uidGuardar,
     updatedAt: new Date().toISOString()
   };
   // Verificar tamaño aprox (Firestore limite: 1MB por documento)
   const jsonStr = JSON.stringify(data);
-  const byteSize = new TextEncoder().encode(jsonStr).length;
+  byteSize = new TextEncoder().encode(jsonStr).length;
   if(byteSize > 900000) {
     console.warn('Datos cerca del limite de Firestore:', Math.round(byteSize/1024)+'KB');
     // Intentar limpiar txs antiguas si supera limite
@@ -2732,6 +2738,8 @@ window._fbSaveUserData = async function() {
       txs = txs.slice(-200); // conservar las 200 mas recientes
       data.txs = txs;
     }
+  }
+  return data;
   }
   // Limpiar undefined recursivamente (Firestore no acepta undefined)
   function cleanUndefined(obj) {
@@ -2743,21 +2751,30 @@ window._fbSaveUserData = async function() {
     }
     return obj;
   }
-  const cleanData = cleanUndefined(data);
-  console.log('[SAVE] Guardando — cuentas:', accounts.length, 'txs:', txs.length, 'CC:', creditCards.length, 'size aprox:', Math.round(byteSize/1024)+'KB');
   showSaveIndicator('saving');
   let intentos = 0;
   while(intentos < 3) {
     try {
-      await setDoc(doc(db, 'usuarios', window._fbCurrentUID, 'datos', 'finanzas'), cleanData);
+      // 🤖 En una transacción: si el conector de Claude registró algo desde que se abrió la app, se suma aquí
+      // antes de guardar, para no borrarlo al sobrescribir el documento.
+      let mezclados = 0;
+      const ref = doc(db, 'usuarios', uidGuardar, 'datos', 'finanzas');
+      await runTransaction(db, async (t) => {
+        const snap = await t.get(ref);
+        if (snap.exists()) mezclados += mezclarMovimientosDeClaude(snap.data());
+        const cleanData = cleanUndefined(armarDatos());
+        console.log('[SAVE] Guardando — cuentas:', accounts.length, 'txs:', txs.length, 'CC:', creditCards.length, 'size aprox:', Math.round(byteSize/1024)+'KB');
+        t.set(ref, cleanData);
+      });
       showSaveIndicator('ok');
+      if (mezclados) refrescarTrasClaude(mezclados);
       return;
     } catch(e) {
       intentos++;
       console.error('Error guardando (intento '+intentos+'):', e);
       if(intentos >= 3) {
         const code = e?.code || e?.message || String(e);
-        console.error('Fallo definitivo al guardar. Código:', code, 'UID:', window._fbCurrentUID, 'Size:', Math.round(byteSize/1024)+'KB', e);
+        console.error('Fallo definitivo al guardar. Código:', code, 'UID:', uidGuardar, 'Size:', Math.round(byteSize/1024)+'KB', e);
         showSaveIndicator('err');
         const el = document.getElementById('_saveIndicator');
         if(el) {
@@ -2771,6 +2788,48 @@ window._fbSaveUserData = async function() {
     }
   }
 };
+
+// 🤖 Suma a lo local los movimientos que registró el conector de Claude en el servidor y que esta app todavía no
+// conoce (y la foto de los que ya conoce). Se puede llamar varias veces seguidas: lo ya sumado no se vuelve a sumar.
+// Un movimiento de Claude cuyo código ya está en claudeVistos pero no en txs es uno que el dueño borró aquí: no vuelve.
+function mezclarMovimientosDeClaude(srv) {
+  const vistos = new Set(claudeVistos);
+  const locales = new Map(txs.filter(t => t && t.claudeCodigo).map(t => [t.claudeCodigo, t]));
+  let cambios = 0;
+  for (const st of (Array.isArray(srv && srv.txs) ? srv.txs : [])) {
+    if (!st || st.hechoEn !== 'claude' || !st.claudeCodigo) continue;
+    const lt = locales.get(st.claudeCodigo);
+    if (lt) {
+      if (st.fotoUrl && !lt.fotoUrl) { lt.fotoUrl = st.fotoUrl; lt.fotoPath = st.fotoPath || null; lt.fotoTipo = st.fotoTipo || null; cambios++; }
+      continue;
+    }
+    if (vistos.has(st.claudeCodigo)) continue;
+    const monto = Number(st.monto) || 0;
+    const ac = accounts.find(a => a.id === st.accountId);
+    if (ac) ac.balance += st.tipo === 'ingreso' ? monto : -monto;
+    const nuevo = { ...st };
+    txs.unshift(nuevo);
+    locales.set(st.claudeCodigo, nuevo);
+    vistos.add(st.claudeCodigo);
+    cambios++;
+  }
+  claudeVistos = [...vistos].slice(-2000);
+  return cambios;
+}
+function refrescarTrasClaude(n) {
+  try {
+    if (typeof refreshSelects === 'function') refreshSelects();
+    if (typeof renderDashboard === 'function') renderDashboard();
+    if (typeof renderTypeTx === 'function') { renderTypeTx('ingreso'); renderTypeTx('gasto'); }
+    if (typeof renderHist === 'function') renderHist();
+    if (typeof toast === 'function') toast('🤖 ' + n + ' movimiento(s) de Claude agregado(s)');
+  } catch (e) { console.warn('[CLAUDE] No se pudo refrescar la pantalla:', e); }
+}
+// Solo se muestra un enlace de comprobante que sea de Firebase Storage.
+function urlComprobanteSegura(t) {
+  const u = t && typeof t.fotoUrl === 'string' ? t.fotoUrl : '';
+  return /^https:\/\/firebasestorage\.googleapis\.com\/[^"'<>\s]+$/.test(u) ? u : '';
+}
 
 function persistCurrentUser() {
   // Llamar async save y capturar errores
@@ -3464,6 +3523,8 @@ const toggleEl = id => { const el=document.getElementById(id); el.style.display=
 // ESTADO GLOBAL
 // ══════════════════════════════════════
 let accounts = [], txs = [], transfers = [], creditCards = [], ccMovs = [];
+// 🤖 Movimientos que registra el conector de Claude (netlify/functions/claude-conector): códigos que esta app ya vio.
+let claudeVistos = [];
 let hFilt = 'todos', hSearch = '';
 let charts = {}, dashCharts = {};
 let dark = false;
@@ -3960,7 +4021,7 @@ function renderTypeTx(tipo) {
   if(!rows.length){body.innerHTML=`<tr><td colspan="6" class="empty">Sin ${tipo==='ingreso'?'ingresos':'gastos'}.</td></tr>`;return;}
   body.innerHTML=rows.map(t=>`<tr>
     <td style="font-size:12px;color:var(--t3);white-space:nowrap">${fdate(t.fecha)}</td>
-    <td>${t.desc}</td>
+    <td>${t.desc}${urlComprobanteSegura(t)?` <a href="${urlComprobanteSegura(t)}" target="_blank" rel="noopener" title="Ver comprobante" style="text-decoration:none">📎</a>`:''}${t.hechoEn==='claude'?' <span title="Registrado por Claude" style="font-size:11px">🤖</span>':''}</td>
     <td style="font-size:12px;color:var(--t2)">${t.cat}</td>
     <td style="font-size:12px">${t.accountIcon} ${t.accountName}</td>
     <td class="${tipo==='ingreso'?'am-p':'am-n'}">${tipo==='ingreso'?'+':'-'}${fmt(t.monto)}</td>
@@ -7349,14 +7410,15 @@ function eliminarFotoPreview(){
 }
 
 function renderCaptura() {
-  const gastosConFoto=txs.filter(t=>t.fotoBase64&&t.tipo==='gasto');
+  const esImgClaude=t=>urlComprobanteSegura(t)&&t.fotoTipo!=='application/pdf';
+  const gastosConFoto=txs.filter(t=>(t.fotoBase64||esImgClaude(t))&&t.tipo==='gasto');
   const cont=document.getElementById('capturaHistorial');
   if(!gastosConFoto.length){cont.innerHTML='<div class="empty">Sin gastos con foto registrados aún</div>';return;}
   cont.innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px">
     ${gastosConFoto.sort((a,b)=>b.fecha>a.fecha?1:-1).map(g=>`
     <div class="card" style="padding:10px;position:relative">
       <div style="position:relative;margin-bottom:8px">
-        <img src="${g.fotoBase64}" style="width:100%;height:90px;object-fit:cover;border-radius:6px;border:1px solid var(--bor);cursor:pointer;display:block" onclick="verFotoCap('${g.id}')">
+        <img src="${g.fotoBase64||urlComprobanteSegura(g)}" style="width:100%;height:90px;object-fit:cover;border-radius:6px;border:1px solid var(--bor);cursor:pointer;display:block" onclick="verFotoCap('${g.id}')">
         <button onclick="eliminarGastoFoto('${g.id}')" style="position:absolute;top:4px;right:4px;background:rgba(163,45,45,0.88);color:white;border:none;border-radius:50%;width:26px;height:26px;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.3)" title="Eliminar este gasto">✕</button>
       </div>
       <div style="font-size:12px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${g.desc}</div>
@@ -7385,6 +7447,7 @@ function eliminarGastoFoto(id){
 
 function verFotoCap(id) {
   const g=txs.find(t=>t.id===parseInt(id));
+  if(g&&!g.fotoBase64&&urlComprobanteSegura(g)){ window.open(urlComprobanteSegura(g),'_blank','noopener'); return; }
   if(g&&g.fotoBase64){
     const w=window.open('','_blank');
     w.document.write(`<html><body style="margin:0;background:#000;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="${g.fotoBase64}" style="max-width:100%;max-height:100vh;object-fit:contain"></body></html>`);

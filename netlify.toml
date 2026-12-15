@@ -1,0 +1,43 @@
+# finanzen20 en Netlify: la app es index.html (publish = ".") y el conector de Claude es una función.
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+# publish = "." publica todo lo que hay en la carpeta. Estas rutas no tienen por qué responder
+# (el código fuente de la función se ejecuta en /.netlify/functions/..., CON punto: esa ruta no la tocan).
+# Netlify sirve las rutas en minúsculas: por eso van en minúsculas.
+[[redirects]]
+  from = "/netlify/*"
+  status = 404
+  to = "/index.html"
+  force = true
+
+[[redirects]]
+  from = "/package.json"
+  status = 404
+  to = "/index.html"
+  force = true
+
+[[redirects]]
+  from = "/package-lock.json"
+  status = 404
+  to = "/index.html"
+  force = true
+
+[[redirects]]
+  from = "/conector.test.mjs"
+  status = 404
+  to = "/index.html"
+  force = true
+
+[[redirects]]
+  from = "/firebase/*"
+  status = 404
+  to = "/index.html"
+  force = true
+
+[[redirects]]
+  from = "/docs/*"
+  status = 404
+  to = "/index.html"
+  force = true
