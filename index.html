@@ -57,6 +57,7 @@ onAuthStateChanged(auth, async (user) => {
     window._anthropicKey = localStorage.getItem('anthropicApiKey')||'';
   } else {
     window._fbCurrentUID = null;
+    window._fbDataLoadedUID = null;
     const ls = document.getElementById('loginScreen');
     if (ls) ls.classList.remove('hidden');
   }
@@ -2618,9 +2619,30 @@ function initials(nombre) { return nombre.trim().split(' ').map(w=>w[0]).join(''
 function planLabel(plan) { const map={pro:'👑 PRO',activo:'🟢 Activo',gratis:'🟢 Gratis',prueba:'🟡 Prueba',inactivo:'🔴 Inactivo'}; return map[plan]||plan; }
 function planClass(plan) { const map={activo:'plan-activo',prueba:'plan-prueba',inactivo:'plan-inactivo'}; return map[plan]||'plan-prueba'; }
 
+// UID cuyos datos se cargaron bien desde Firestore. Mientras no coincida con
+// _fbCurrentUID, NO se guarda nada (evita pisar la nube con datos vacíos).
+window._fbDataLoadedUID = null;
+
+function _fbMostrarErrorCarga(code) {
+  let el = document.getElementById('_loadErrorBanner');
+  if(!el) {
+    el = document.createElement('div');
+    el.id = '_loadErrorBanner';
+    el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100000;background:#A32D2D;color:white;padding:12px 16px;font-size:14px;font-weight:600;font-family:"DM Sans",sans-serif;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;text-align:center';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = '⚠️ No se pudieron cargar tus datos ('+String(code).substring(0,60)+'). Para protegerlos, no se guardará ningún cambio hasta que se carguen bien. ';
+  const btn = document.createElement('button');
+  btn.textContent = 'Reintentar';
+  btn.style.cssText = 'background:white;color:#A32D2D;border:none;border-radius:6px;padding:6px 14px;font-weight:700;cursor:pointer';
+  btn.onclick = () => location.reload();
+  el.appendChild(btn);
+}
+
 window._fbLoadUserData = async function(uid) {
   const { doc, getDoc } = window._fbFns;
   const db = window._fbDb;
+  window._fbDataLoadedUID = null;
   try {
     console.log('[LOAD] Cargando datos para uid:', uid);
     const snap = await getDoc(doc(db, 'usuarios', uid, 'datos', 'finanzas'));
@@ -2664,8 +2686,14 @@ window._fbLoadUserData = async function(uid) {
     }
     // Migrar estructuras de tarjetas (deudaPEN/USD, diasPago, etc)
     if(typeof ccMigrarTarjetas === 'function') ccMigrarTarjetas();
+    // Carga correcta (o usuario nuevo sin documento): ya se puede guardar
+    window._fbDataLoadedUID = uid;
+    const banner = document.getElementById('_loadErrorBanner');
+    if(banner) banner.remove();
   } catch(e) {
     console.error('[LOAD] Error cargando datos:', e);
+    window._fbDataLoadedUID = null;
+    _fbMostrarErrorCarga(e?.code || e?.message || 'desconocido');
     setTimeout(()=>{
       const el = document.getElementById('_saveIndicator');
       if(!el) return;
@@ -2713,6 +2741,12 @@ window._fbSaveUserData = async function() {
     toast('⚠️ No se pudo guardar: sesión no conectada a Firebase','err');
     return;
   }
+  if (window._fbDataLoadedUID !== window._fbCurrentUID) {
+    // Los datos de la nube no se cargaron: guardar ahora borraría lo que hay allí
+    console.warn('[SAVE] Bloqueado: los datos no se cargaron desde Firestore para', window._fbCurrentUID);
+    _fbMostrarErrorCarga('carga incompleta');
+    return;
+  }
   const { doc, setDoc } = window._fbFns;
   const db = window._fbDb;
   const data = {
@@ -2725,12 +2759,23 @@ window._fbSaveUserData = async function() {
   // Verificar tamaño aprox (Firestore limite: 1MB por documento)
   const jsonStr = JSON.stringify(data);
   const byteSize = new TextEncoder().encode(jsonStr).length;
+  // Nunca se recortan movimientos: si no cabe, se avisa y no se guarda.
+  if(byteSize > 1000000) {
+    console.error('[SAVE] Bloqueado: datos superan el límite de Firestore:', Math.round(byteSize/1024)+'KB');
+    showSaveIndicator('err');
+    const el = document.getElementById('_saveIndicator');
+    if(el) el.innerHTML = '⚠️ No se guardó: tus datos ocupan '+Math.round(byteSize/1024)+' KB y el límite es ~1000 KB';
+    if(!window._fbAvisoLimite || Date.now() - window._fbAvisoLimite > 5*60*1000) {
+      window._fbAvisoLimite = Date.now();
+      alert('⚠️ Tus datos ocupan '+Math.round(byteSize/1024)+' KB y superan el límite de la nube (~1000 KB).\n\nNo se borró nada, pero los cambios nuevos NO se están guardando. Exporta un respaldo y contacta al soporte.');
+    }
+    return;
+  }
   if(byteSize > 900000) {
     console.warn('Datos cerca del limite de Firestore:', Math.round(byteSize/1024)+'KB');
-    // Intentar limpiar txs antiguas si supera limite
-    if(byteSize > 1000000 && txs.length > 200) {
-      txs = txs.slice(-200); // conservar las 200 mas recientes
-      data.txs = txs;
+    if(!window._fbAvisoCerca) {
+      window._fbAvisoCerca = true;
+      toast('⚠️ Tus datos ocupan '+Math.round(byteSize/1024)+' KB, cerca del límite de ~1000 KB','err');
     }
   }
   // Limpiar undefined recursivamente (Firestore no acepta undefined)
@@ -2961,7 +3006,8 @@ async function doLogout() {
   if (window._fbCurrentUID) { // incluye admin
     try { await window._fbFns.signOut(window._fbAuth); } catch(e) {}
   }
-  currentUser = null; isAdmin = false; window._fbCurrentUID = null;
+  currentUser = null; isAdmin = false; window._fbCurrentUID = null; window._fbDataLoadedUID = null;
+  const _lb = document.getElementById('_loadErrorBanner'); if (_lb) _lb.remove();
   document.getElementById('loginUser').value = '';
   document.getElementById('loginPass').value = '';
   document.getElementById('loginErr').classList.remove('show');
