@@ -1,0 +1,10 @@
+{
+  "name": "finanzen20",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0"
+  }
+}
