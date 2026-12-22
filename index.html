@@ -2602,7 +2602,48 @@ tr:hover td{background:var(--sur2)}
 <!-- TOAST -->
 <div class="toast ok" id="toast">✅ Clave API guardada. ¡Ahora puedes analizar fotos!</div>
 
-<script data-cfasync="false" src="./finanzen20 · Finanzas Personales_files/email-decode.min.js.descarga"></script><script>
+<script>
+// ── Seguridad: escapar textos del usuario antes de meterlos en innerHTML ──
+function esc(v){return String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+// Para pasar un texto como argumento dentro de onclick="fn(...)"
+function jsArg(v){return esc(JSON.stringify(String(v??'')));}
+
+// ── IA (Claude): una sola función para todas las llamadas ──
+const CLAUDE_MODEL='claude-sonnet-5-5';
+async function llamarClaude(content,maxTokens){
+  const apiKey=window._anthropicKey||localStorage.getItem('anthropicApiKey')||'';
+  if(!apiKey){const e=new Error('Falta la clave API de Anthropic.');e.code='NO_KEY';throw e;}
+  const resp=await fetch('https://api.anthropic.com/v1/messages',{
+    method:'POST',
+    headers:{
+      'Content-Type':'application/json',
+      'x-api-key':apiKey,
+      'anthropic-version':'2023-06-01',
+      'anthropic-beta':'server-side-fallback-2026-07-01',
+      'anthropic-dangerous-direct-browser-calls':'true'
+    },
+    body:JSON.stringify({
+      model:CLAUDE_MODEL,
+      max_tokens:maxTokens||4000,
+      output_config:{effort:'low'},
+      fallbacks:'default',
+      messages:[{role:'user',content}]
+    })
+  });
+  if(!resp.ok){
+    let errMsg='Error '+resp.status;
+    try{const e=await resp.json();errMsg=e?.error?.message||errMsg;}catch(x){}
+    if(resp.status===401) errMsg='Clave API inválida. Verifica que sea correcta.';
+    if(resp.status===403) errMsg='Sin permisos. Verifica que tu clave API tenga acceso a Claude.';
+    if(resp.status===429) errMsg='Demasiadas solicitudes o sin saldo en tu cuenta de Anthropic. Intenta en un momento.';
+    throw new Error(errMsg);
+  }
+  const data=await resp.json();
+  if(data.stop_reason==='refusal') throw new Error('La IA no pudo procesar esta solicitud.');
+  // La respuesta puede traer bloques de "thinking" antes del texto: tomar solo los de texto
+  return (data.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
+}
+
 // ══════════════════════════════════════════════════════════════════
 //  SISTEMA MULTI-CUENTA — Firebase Auth + Firestore
 //  Cada usuario tiene sus propios datos privados en la nube
@@ -2762,7 +2803,7 @@ window._fbSaveUserData = async function() {
         const el = document.getElementById('_saveIndicator');
         if(el) {
           el.style.pointerEvents = 'auto'; el.style.cursor = 'pointer';
-          el.innerHTML = '⚠️ Error: ' + code.substring(0,80);
+          el.innerHTML = '⚠️ Error: ' + esc(code.substring(0,80));
           el._hideTimer = setTimeout(()=>{ el.style.opacity='0'; el.style.pointerEvents='none'; }, 10000);
         }
       } else {
@@ -3033,28 +3074,28 @@ async function renderPagosPendientes() {
       <div style="background:#fff8e1;border:2px solid #f59e0b;border-radius:14px;padding:14px;margin-bottom:10px">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:10px">
           <div style="flex:1;min-width:180px">
-            <div style="font-size:13px;font-weight:700;color:#0d1b2a;margin-bottom:2px">👤 ${p.nombre}</div>
-            <div style="font-size:11px;color:#8a97a8;margin-bottom:4px">${p.email || p.uid}</div>
-            <div style="font-size:12px;color:#4a5568;margin-bottom:2px">📋 Plan: <b>${p.plan_elegido || '—'}</b> · 💵 <b>$${p.precio || '—'} USD</b></div>
-            <div style="font-size:12px;color:#4a5568;margin-bottom:2px">🔢 N° operación: <b>${p.numero_operacion || '—'}</b></div>
+            <div style="font-size:13px;font-weight:700;color:#0d1b2a;margin-bottom:2px">👤 ${esc(p.nombre)}</div>
+            <div style="font-size:11px;color:#8a97a8;margin-bottom:4px">${esc(p.email || p.uid)}</div>
+            <div style="font-size:12px;color:#4a5568;margin-bottom:2px">📋 Plan: <b>${esc(p.plan_elegido || '—')}</b> · 💵 <b>$${esc(p.precio || '—')} USD</b></div>
+            <div style="font-size:12px;color:#4a5568;margin-bottom:2px">🔢 N° operación: <b>${esc(p.numero_operacion || '—')}</b></div>
             <div style="font-size:11px;color:#8a97a8">📅 ${p.fecha_envio ? new Date(p.fecha_envio).toLocaleString('es-PE') : '—'}</div>
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
-            ${p.boucher_url ? `<img src="${p.boucher_url}" alt="boucher" style="width:90px;height:70px;object-fit:cover;border-radius:8px;border:1px solid #e8ecf2;cursor:pointer" onclick="window.open('${p.boucher_url}','_blank')">
+            ${p.boucher_url ? `<img src="${esc(p.boucher_url)}" alt="boucher" style="width:90px;height:70px;object-fit:cover;border-radius:8px;border:1px solid #e8ecf2;cursor:pointer" onclick="window.open(${jsArg(p.boucher_url)},'_blank')">
             <span style="font-size:9px;color:#8a97a8;text-align:center">Clic para ampliar</span>` : '<span style="font-size:11px;color:#8a97a8">Sin imagen</span>'}
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-          <button class="abtn abtn-green" style="flex:1;font-size:12px;padding:8px" onclick="adminAprobarPago('${p.uid}','${p.nombre}')">
+          <button class="abtn abtn-green" style="flex:1;font-size:12px;padding:8px" onclick="adminAprobarPago(${jsArg(p.uid)},${jsArg(p.nombre)})">
             ✅ Aprobar — Activar PRO
           </button>
-          <button class="abtn abtn-red" style="flex:1;font-size:12px;padding:8px" onclick="adminRechazarPago('${p.uid}','${p.nombre}')">
+          <button class="abtn abtn-red" style="flex:1;font-size:12px;padding:8px" onclick="adminRechazarPago(${jsArg(p.uid)},${jsArg(p.nombre)})">
             ❌ Rechazar pago
           </button>
         </div>
       </div>`).join('');
   } catch(e) {
-    cont.innerHTML = '<div style="color:#A32D2D;font-size:12px;padding:10px">Error: ' + e.message + '</div>';
+    cont.innerHTML = '<div style="color:#A32D2D;font-size:12px;padding:10px">Error: ' + esc(e.message) + '</div>';
   }
 }
 
@@ -3175,26 +3216,26 @@ async function renderAdminUsers() {
         ultStr = '<span style="color:' + color + ';font-weight:600">' + txt + '</span>';
       }
       return `<div class="user-card-a">
-      <button class="user-del" onclick="adminDelUsuario('${u.id}')" title="Eliminar usuario">✕</button>
+      <button class="user-del" onclick="adminDelUsuario(${jsArg(u.id)})" title="Eliminar usuario">✕</button>
       <div class="user-avatar" style="background:${avatarColor(u.colorIdx||i)}">${initials(u.nombre||u.email||'?')}</div>
-      <div class="user-name-a">${u.nombre||'—'}</div>
-      <div class="user-email-a">${u.email||'—'}</div>
+      <div class="user-name-a">${esc(u.nombre||'—')}</div>
+      <div class="user-email-a">${esc(u.email||'—')}</div>
       <div style="margin-bottom:6px">${proBadge}</div>
       <div style="font-size:10px;color:#8a97a8;margin-bottom:8px">⏱ Último uso: ${ultStr}</div>
       <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">
         <span class="user-plan ${planClass(u.plan)}">${planLabel(u.plan)}</span>
-        <select onchange="adminCambiarPlan('${u.id}',this.value)" style="font-size:11px;padding:2px 5px;border-radius:6px;border:1px solid #e8ecf2;background:#f8fafd;color:#4a5568;cursor:pointer">
+        <select onchange="adminCambiarPlan(${jsArg(u.id)},this.value)" style="font-size:11px;padding:2px 5px;border-radius:6px;border:1px solid #e8ecf2;background:#f8fafd;color:#4a5568;cursor:pointer">
           <option value="activo" ${u.plan==='activo'?'selected':''}>🟢 Activo</option>
           <option value="prueba" ${u.plan==='prueba'?'selected':''}>🟡 Prueba</option>
           <option value="inactivo" ${u.plan==='inactivo'?'selected':''}>🔴 Inactivo</option>
         </select>
       </div>
       <div style="margin-top:10px;display:flex;gap:6px">
-        <button class="abtn abtn-blue" style="flex:1;font-size:11px;padding:6px 8px" onclick="adminResetPass('${u.id}','${u.email}')">🔑 Reset pass</button>
-        <button class="abtn abtn-gray" style="flex:1;font-size:11px;padding:6px 8px" onclick="adminVerDatos('${u.id}','${u.nombre||u.email}')">👁 Ver datos</button>
+        <button class="abtn abtn-blue" style="flex:1;font-size:11px;padding:6px 8px" onclick="adminResetPass(${jsArg(u.id)},${jsArg(u.email)})">🔑 Reset pass</button>
+        <button class="abtn abtn-gray" style="flex:1;font-size:11px;padding:6px 8px" onclick="adminVerDatos(${jsArg(u.id)},${jsArg(u.nombre||u.email)})">👁 Ver datos</button>
       </div>
     </div>`;}).join('');
-  } catch(e) { grid.innerHTML = '<div style="padding:20px;color:red">Error: '+e.message+'</div>'; }
+  } catch(e) { grid.innerHTML = '<div style="padding:20px;color:red">Error: '+esc(e.message)+'</div>'; }
 }
 
 async function updateAdminStats() {
@@ -3611,16 +3652,16 @@ function toggleTheme() {
 function refreshCatSelects() {
   const iCat = document.getElementById('iCat');
   const gCat = document.getElementById('gCat');
-  if(iCat) iCat.innerHTML = catIngresos.map(c=>`<option>${c}</option>`).join('');
-  if(gCat) gCat.innerHTML = catGastos.map(c=>`<option>${c}</option>`).join('');
+  if(iCat) iCat.innerHTML = catIngresos.map(c=>`<option>${esc(c)}</option>`).join('');
+  if(gCat) gCat.innerHTML = catGastos.map(c=>`<option>${esc(c)}</option>`).join('');
 }
 function refreshCatFilt() {
   const iF = document.getElementById('iFiltCat');
   const gF = document.getElementById('gFiltCat');
   const hF = document.getElementById('hFiltCat');
-  if(iF) iF.innerHTML='<option value="">Todas</option>'+catIngresos.map(c=>`<option>${c}</option>`).join('');
-  if(gF) gF.innerHTML='<option value="">Todas</option>'+catGastos.map(c=>`<option>${c}</option>`).join('');
-  if(hF) hF.innerHTML='<option value="">Todas</option>'+[...new Set([...catIngresos,...catGastos])].map(c=>`<option>${c}</option>`).join('');
+  if(iF) iF.innerHTML='<option value="">Todas</option>'+catIngresos.map(c=>`<option>${esc(c)}</option>`).join('');
+  if(gF) gF.innerHTML='<option value="">Todas</option>'+catGastos.map(c=>`<option>${esc(c)}</option>`).join('');
+  if(hF) hF.innerHTML='<option value="">Todas</option>'+[...new Set([...catIngresos,...catGastos])].map(c=>`<option>${esc(c)}</option>`).join('');
 }
 function addCat(tipo) {
   const el = document.getElementById(tipo==='ingreso'?'catIngNueva':'catGasNueva');
@@ -3641,13 +3682,13 @@ function delCat(tipo, val) {
 function renderCatLists() {
   document.getElementById('catIngList').innerHTML = catIngresos.map(c=>`
     <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--bor)">
-      <span style="font-size:13px;color:var(--t1)">📗 ${c}</span>
-      <button class="xb" onclick="delCat('ingreso','${c}')">✕</button>
+      <span style="font-size:13px;color:var(--t1)">📗 ${esc(c)}</span>
+      <button class="xb" onclick="delCat('ingreso',${jsArg(c)})">✕</button>
     </div>`).join('');
   document.getElementById('catGasList').innerHTML = catGastos.map(c=>`
     <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--bor)">
-      <span style="font-size:13px;color:var(--t1)">📕 ${c}</span>
-      <button class="xb" onclick="delCat('gasto','${c}')">✕</button>
+      <span style="font-size:13px;color:var(--t1)">📕 ${esc(c)}</span>
+      <button class="xb" onclick="delCat('gasto',${jsArg(c)})">✕</button>
     </div>`).join('');
 }
 
@@ -3737,9 +3778,9 @@ function renderAccounts() {
     const trCount=transfers.filter(t=>t.fromId===a.id||t.toId===a.id).length;
     return `<div class="ac-card" onclick="showAcDetail(${a.id})">
       <button class="ac-del" onclick="event.stopPropagation();delAccount(${a.id})">✕</button>
-      <div class="ac-icon">${a.icon}</div>
-      <div class="ac-name">${a.name}${a.moneda&&a.moneda!=='PEN'?` <span style="background:var(--green-l);color:#085041;font-size:10px;font-weight:700;padding:1px 6px;border-radius:10px;vertical-align:middle">${a.moneda}</span>`:''}</div>
-      <div class="ac-type">${typeLabels[a.type]||a.type}${a.desc?' · '+a.desc:''}</div>
+      <div class="ac-icon">${esc(a.icon)}</div>
+      <div class="ac-name">${esc(a.name)}${a.moneda&&a.moneda!=='PEN'?` <span style="background:var(--green-l);color:#085041;font-size:10px;font-weight:700;padding:1px 6px;border-radius:10px;vertical-align:middle">${esc(a.moneda)}</span>`:''}</div>
+      <div class="ac-type">${esc(typeLabels[a.type]||a.type)}${a.desc?' · '+esc(a.desc):''}</div>
       <div class="ac-bal ${a.balance>=0?'p':'n'}">${a.moneda==='USD'?'$ '+a.balance.toFixed(2):fmt(a.balance)}</div>
       <div class="ac-txcount">${txCount} movimientos · ${trCount} transferencias</div>
     </div>`;
@@ -3768,7 +3809,7 @@ function showAcDetail(id) {
 
   container.innerHTML=`<div class="detail-panel">
     <div class="card-head">
-      <div><div class="card-title">${ac.icon} ${ac.name} — Detalle</div><div class="card-sub">Saldo actual: <b style="color:${ac.balance>=0?'#0F6E56':'#A32D2D'};font-family:'DM Mono',monospace">${fmt(ac.balance)}</b></div></div>
+      <div><div class="card-title">${esc(ac.icon)} ${esc(ac.name)} — Detalle</div><div class="card-sub">Saldo actual: <b style="color:${ac.balance>=0?'#0F6E56':'#A32D2D'};font-family:'DM Mono',monospace">${fmt(ac.balance)}</b></div></div>
       <button class="btn btn-sm" onclick="document.getElementById('acDetailContainer').innerHTML=''">Cerrar ✕</button>
     </div>
     <div class="kg4" style="margin-bottom:14px">
@@ -3840,8 +3881,8 @@ function renderAcDetTable(id) {
     const saldoColor = s.despues >= 0 ? '#0F6E56' : '#A32D2D';
     return `<tr>
       <td style="font-size:12px;color:var(--t3);white-space:nowrap">${fdate(t.fecha)}</td>
-      <td style="max-width:160px">${t.desc}</td>
-      <td style="font-size:12px;color:var(--t2)">${t.cat}</td>
+      <td style="max-width:160px">${esc(t.desc)}</td>
+      <td style="font-size:12px;color:var(--t2)">${esc(t.cat)}</td>
       <td><span class="badge ${t.tipo==='ingreso'?'ing':'gas'}">${t.tipo==='ingreso'?'💚 Entrada':'❤️ Salida'}</span></td>
       <td style="${monoStyle};color:var(--t2)">${fmt(s.antes)}</td>
       <td style="${monoStyle};color:#0F6E56">${entrada>0?fmt(entrada):'—'}</td>
@@ -3860,7 +3901,7 @@ function refreshSelects() {
       const sym = a.moneda==='USD' ? '$' : 'S/ ';
       const balStr = sym + a.balance.toFixed(2);
       const monTag = a.moneda&&a.moneda!=='PEN' ? ' ['+a.moneda+']' : '';
-      return `<option value="${a.id}">${a.icon} ${a.name}${monTag} (${balStr})</option>`;
+      return `<option value="${a.id}">${esc(a.icon)} ${esc(a.name)}${monTag} (${balStr})</option>`;
     }).join('');
     if(val) sel.value=val;
   });
@@ -3960,9 +4001,9 @@ function renderTypeTx(tipo) {
   if(!rows.length){body.innerHTML=`<tr><td colspan="6" class="empty">Sin ${tipo==='ingreso'?'ingresos':'gastos'}.</td></tr>`;return;}
   body.innerHTML=rows.map(t=>`<tr>
     <td style="font-size:12px;color:var(--t3);white-space:nowrap">${fdate(t.fecha)}</td>
-    <td>${t.desc}</td>
-    <td style="font-size:12px;color:var(--t2)">${t.cat}</td>
-    <td style="font-size:12px">${t.accountIcon} ${t.accountName}</td>
+    <td>${esc(t.desc)}</td>
+    <td style="font-size:12px;color:var(--t2)">${esc(t.cat)}</td>
+    <td style="font-size:12px">${esc(t.accountIcon)} ${esc(t.accountName)}</td>
     <td class="${tipo==='ingreso'?'am-p':'am-n'}">${tipo==='ingreso'?'+':'-'}${fmt(t.monto)}</td>
     <td><button class="xb" onclick="delTx(${t.id})">✕</button></td>
   </tr>`).join('');
@@ -4034,9 +4075,9 @@ function renderTransfers() {
       : `${symF}${t.monto.toFixed(2)}`;
     return `<tr>
     <td style="font-size:12px;color:var(--t3);white-space:nowrap">${fdate(t.fecha)}</td>
-    <td>${t.desc}${t.tc?` <span style="font-size:10px;color:var(--t3)">(TC:${t.tc})</span>`:''}</td>
-    <td style="font-size:12px">${t.fromIcon} ${t.fromName}${t.fromMoneda&&t.fromMoneda!=='PEN'?` <span style="font-size:10px;background:var(--blue-l);color:var(--blue);padding:1px 5px;border-radius:8px">${t.fromMoneda}</span>`:''}</td>
-    <td style="font-size:12px">${t.toIcon} ${t.toName}${t.toMoneda&&t.toMoneda!=='PEN'?` <span style="font-size:10px;background:var(--green-l);color:#085041;padding:1px 5px;border-radius:8px">${t.toMoneda}</span>`:''}</td>
+    <td>${esc(t.desc)}${t.tc?` <span style="font-size:10px;color:var(--t3)">(TC:${t.tc})</span>`:''}</td>
+    <td style="font-size:12px">${esc(t.fromIcon)} ${esc(t.fromName)}${t.fromMoneda&&t.fromMoneda!=='PEN'?` <span style="font-size:10px;background:var(--blue-l);color:var(--blue);padding:1px 5px;border-radius:8px">${t.fromMoneda}</span>`:''}</td>
+    <td style="font-size:12px">${esc(t.toIcon)} ${esc(t.toName)}${t.toMoneda&&t.toMoneda!=='PEN'?` <span style="font-size:10px;background:var(--green-l);color:#085041;padding:1px 5px;border-radius:8px">${t.toMoneda}</span>`:''}</td>
     <td class="am-t">${montoCell}</td>
     <td><button class="xb" onclick="delTransfer(${t.id})">&#x2715;</button></td>
   </tr>`;}).join('');
@@ -4057,7 +4098,7 @@ function setHFilt(f,el){hFilt=f;document.querySelectorAll('.pill').forEach(p=>p.
 function searchHist(q){hSearch=q.toLowerCase();renderHist();}
 function refreshHFilt(){
   const sel=document.getElementById('hAcFilt'); const val=sel.value;
-  sel.innerHTML='<option value="">Todas las cuentas</option>'+accounts.map(a=>`<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+  sel.innerHTML='<option value="">Todas las cuentas</option>'+accounts.map(a=>`<option value="${a.id}">${esc(a.icon)} ${esc(a.name)}</option>`).join('');
   if(val) sel.value=val;
   refreshCatFilt();
 }
@@ -4089,9 +4130,9 @@ function renderHist() {
     else{amtHtml=`<td class="am-n">-${fmt(r.monto)}</td>`;badgeHtml=`<span class="badge gas">Gasto</span>`;}
     return `<tr>
       <td style="font-size:12px;color:var(--t3);white-space:nowrap">${fdate(r.fecha)}</td>
-      <td style="max-width:200px">${r.desc}</td>
-      <td style="font-size:12px;color:var(--t2)">${r.cat||'—'}</td>
-      <td style="font-size:12px">${r.accountIcon} ${r.accountName}</td>
+      <td style="max-width:200px">${esc(r.desc)}</td>
+      <td style="font-size:12px;color:var(--t2)">${esc(r.cat||'—')}</td>
+      <td style="font-size:12px">${esc(r.accountIcon)} ${esc(r.accountName)}</td>
       <td>${badgeHtml}</td>${amtHtml}
       <td><button class="xb" onclick="${r.rowType==='transferencia'?'delTransfer':'delTx'}(${r.id})">✕</button></td>
     </tr>`;
@@ -4192,7 +4233,7 @@ function renderDashboard() {
   const colors=['#A32D2D','#185FA5','#D85A30','#534AB7','#0F6E56','#BA7517'];
   document.getElementById('dashTopCats').innerHTML=sorted.length?sorted.map(([cat,total],i)=>`
     <div class="cat-row">
-      <div style="width:100px;font-size:12px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${cat}</div>
+      <div style="width:100px;font-size:12px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cat)}</div>
       <div class="cat-bar-wrap"><div class="cat-bar-fill" style="width:${(total/maxVal*100).toFixed(0)}%;background:${colors[i%colors.length]}"></div></div>
       <div style="font-size:12px;font-family:'DM Mono',monospace;color:var(--t1);min-width:80px;text-align:right">${fmt(total)}</div>
     </div>`).join('')
@@ -4201,7 +4242,7 @@ function renderDashboard() {
   // Cuentas en dashboard
   document.getElementById('dashCuentas').innerHTML=accounts.length
     ?accounts.map(a=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--bor)">
-      <div style="display:flex;align-items:center;gap:8px"><span style="font-size:18px">${a.icon}</span><span style="font-size:13px;color:var(--t1)">${a.name}</span></div>
+      <div style="display:flex;align-items:center;gap:8px"><span style="font-size:18px">${esc(a.icon)}</span><span style="font-size:13px;color:var(--t1)">${esc(a.name)}</span></div>
       <span style="font-family:'DM Mono',monospace;font-size:13px;font-weight:600;color:${a.balance>=0?'#0F6E56':'#A32D2D'}">${fmt(a.balance)}</span>
     </div>`).join('')
     :'<div class="empty">Sin cuentas.</div>';
@@ -4212,7 +4253,7 @@ function renderDashboard() {
       const pct=c.limite>0?(c.deuda/c.limite*100):0;
       return `<div style="padding:8px 0;border-bottom:1px solid var(--bor)">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <span style="font-size:13px;color:var(--t1)">${c.nombre}</span>
+          <span style="font-size:13px;color:var(--t1)">${esc(c.nombre)}</span>
           <span style="font-family:'DM Mono',monospace;font-size:12px;font-weight:600;color:#A32D2D">${fmt(c.deuda)}</span>
         </div>
         <div class="cc-stat-bar"><div class="cc-stat-fill" style="width:${Math.min(pct,100)}%;background:${pct>=90?'#A32D2D':pct>=70?'#EF9F27':'#0F6E56'}"></div></div>
@@ -4241,9 +4282,9 @@ function renderDashboard() {
     ?recent.map(r=>{
       const isI=r.rtype==='ingreso',isT=r.rtype==='transferencia';
       return `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--bor)">
-        <div style="width:30px;height:30px;background:var(--sur2);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0">${r.accountIcon}</div>
+        <div style="width:30px;height:30px;background:var(--sur2);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0">${esc(r.accountIcon)}</div>
         <div style="flex:1;min-width:0">
-          <div style="font-size:12px;font-weight:500;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.desc}</div>
+          <div style="font-size:12px;font-weight:500;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(r.desc)}</div>
           <div style="font-size:10px;color:var(--t3)">${fdate(r.fecha)}</div>
         </div>
         <span style="font-size:12px;font-weight:600;font-family:'DM Mono',monospace;color:${isT?'var(--blue)':isI?'#0F6E56':'#A32D2D'}">${isT?'⇄':isI?'+':'-'} ${fmt(r.monto)}</span>
@@ -4484,9 +4525,9 @@ function renderCreditCards() {
     const hoy    = new Date(); hoy.setHours(0,0,0,0);
     const diasAlPago = Math.ceil((ciclo.pago - hoy)/86400000);
     if(diasAlPago >= 0 && diasAlPago <= 5 && c.deuda > 0)
-      alerts.push(`<div class="cc-alert danger">🚨 <b>${c.nombre}</b>: vence en ${diasAlPago===0?'¡HOY!':diasAlPago+' días'} — pago mínimo estimado: ${fmt(Math.max(c.deuda*0.05,50)+(c.deuda*(c.tasa/100)))}</div>`);
+      alerts.push(`<div class="cc-alert danger">🚨 <b>${esc(c.nombre)}</b>: vence en ${diasAlPago===0?'¡HOY!':diasAlPago+' días'} — pago mínimo estimado: ${fmt(Math.max(c.deuda*0.05,50)+(c.deuda*(c.tasa/100)))}</div>`);
     const pct = c.limite>0?(c.deuda/c.limite*100):0;
-    if(pct>=90) alerts.push(`<div class="cc-alert danger">⚠️ <b>${c.nombre}</b>: ${pct.toFixed(0)}% del límite utilizado</div>`);
+    if(pct>=90) alerts.push(`<div class="cc-alert danger">⚠️ <b>${esc(c.nombre)}</b>: ${pct.toFixed(0)}% del límite utilizado</div>`);
   });
   alertBox.innerHTML = alerts.join('');
 
@@ -4508,7 +4549,7 @@ function renderCreditCards() {
 
   btnCont.innerHTML = creditCards.map(c =>
     `<div style="display:flex;align-items:center;gap:2px">
-      <button class="btn btn-sm${c.id===ccActivaId?' btn-blue':''}" onclick="ccSeleccionarTarjeta(${c.id})" style="border-radius:var(--r2) 0 0 var(--r2);border-right:none">💳 ${c.nombre}</button>
+      <button class="btn btn-sm${c.id===ccActivaId?' btn-blue':''}" onclick="ccSeleccionarTarjeta(${c.id})" style="border-radius:var(--r2) 0 0 var(--r2);border-right:none">💳 ${esc(c.nombre)}</button>
       <button class="btn btn-sm" onclick="delCreditCard(${c.id})" title="Eliminar tarjeta" style="border-radius:0 var(--r2) var(--r2) 0;padding:5px 8px;color:var(--red);border-left:1px solid var(--bor2)" >✕</button>
     </div>`
   ).join('');
@@ -4546,10 +4587,10 @@ function renderCCActiva() {
       <div class="cc-chip"></div>
       <div class="cc-number">${numFake}</div>
       <div class="cc-bottom">
-        <div><div class="cc-holder">${c.nombre}</div><div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:2px">${c.banco||'Personal'}</div></div>
+        <div><div class="cc-holder">${esc(c.nombre)}</div><div style="font-size:11px;color:rgba(255,255,255,0.6);margin-top:2px">${esc(c.banco||'Personal')}</div></div>
         <div style="text-align:right">
           <div style="font-size:10px;color:rgba(255,255,255,0.55)">CORTE DÍA</div>
-          <div style="font-family:'DM Mono',monospace;font-size:16px;color:white;font-weight:700">${c.corte||'—'}</div>
+          <div style="font-family:'DM Mono',monospace;font-size:16px;color:white;font-weight:700">${esc(c.corte||'—')}</div>
         </div>
       </div>
     </div>
@@ -4575,7 +4616,7 @@ function renderCCActiva() {
     <div style="background:var(--t1);border-radius:var(--r);overflow:hidden">
       <div style="background:var(--t1);color:var(--sur);padding:10px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
         <div>
-          <div style="font-size:13px;font-weight:700">💳 ${c.nombre} · ${cicloLabel}</div>
+          <div style="font-size:13px;font-weight:700">💳 ${esc(c.nombre)} · ${cicloLabel}</div>
           <div style="font-size:11px;opacity:.55;margin-top:2px">${(c.diasPago||20)} días para pagar después del corte</div>
         </div>
       </div>
@@ -4724,11 +4765,11 @@ function renderCCActiva() {
   const fechaCuotaInp = document.getElementById('cgCuotaFecha');
   if(fechaCuotaInp && !fechaCuotaInp.value) fechaCuotaInp.value = new Date().toISOString().split('T')[0];
   const catSel = document.getElementById('cgCCat');
-  if(catSel) catSel.innerHTML = catGastos.map(x=>`<option>${x}</option>`).join('');
+  if(catSel) catSel.innerHTML = catGastos.map(x=>`<option>${esc(x)}</option>`).join('');
 
   // Cuenta pago dropdown
   const cuentaSel = document.getElementById('ccPagoCuentaInp');
-  if(cuentaSel) cuentaSel.innerHTML = '<option value="">— Sin descontar de cuenta —</option>'+accounts.map(a=>`<option value="${a.id}">${a.icon} ${a.name} (${fmt(a.balance)})</option>`).join('');
+  if(cuentaSel) cuentaSel.innerHTML = '<option value="">— Sin descontar de cuenta —</option>'+accounts.map(a=>`<option value="${a.id}">${esc(a.icon)} ${esc(a.name)} (${fmt(a.balance)})</option>`).join('');
   // Ciclo selector
   ccPopulateCicloSelector(c);
 
@@ -4802,7 +4843,7 @@ function ccEditTC(movId) {
 
   panel.innerHTML =
     '<div style="font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px">💱 Editar tipo de cambio</div>'
-    +'<div style="font-size:11px;color:var(--t3);margin-bottom:10px">Gasto: <b style="color:var(--t2)">'+m.desc+'</b> ($'+(m.montoOrig||0).toFixed(2)+')</div>'
+    +'<div style="font-size:11px;color:var(--t3);margin-bottom:10px">Gasto: <b style="color:var(--t2)">'+esc(m.desc)+'</b> ($'+(m.montoOrig||0).toFixed(2)+')</div>'
     +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">'
       +'<span style="font-size:12px;color:var(--t2)">T.C. $ → S/</span>'
       +'<input id="ccTCInput" type="number" min="0" step="0.001" value="'+(m.tc||3.70)+'" style="width:90px;font-size:15px;font-weight:700;text-align:center" oninput="ccTCPreview()">'
@@ -4962,7 +5003,7 @@ function ccRenderTabGastos(c, ciclos) {
     html += '<div style="font-size:11px;font-weight:700;color:var(--t3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">🇵🇪 Gastos en Soles (PEN)</div>';
     html += '<div class="tbl-wrap"><table><thead><tr><th>Descripcion</th><th>Categoria</th><th>Fecha</th><th style="text-align:right">Monto</th><th></th></tr></thead><tbody>';
     gPEN.forEach(m=>{
-      html += '<tr><td><strong>'+m.desc+'</strong></td>'
+      html += '<tr><td><strong>'+esc(m.desc)+'</strong></td>'
         +'<td><span style="background:var(--blue-l);color:var(--blue);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">'+(m.cat||'')+'</span></td>'
         +'<td style="color:var(--t2);font-size:12px">'+m.fecha+'</td>'
         +'<td style="text-align:right;font-weight:600;font-family:\'DM Mono\',monospace;color:#A32D2D">'+fmt(m.monto)+'</td>'
@@ -4981,7 +5022,7 @@ function ccRenderTabGastos(c, ciclos) {
       +'</div>';
     html += '<div class="tbl-wrap"><table><thead><tr><th>Descripcion</th><th>Categoria</th><th>Fecha</th><th style="text-align:right">USD x T.C. = S/</th><th></th></tr></thead><tbody>';
     gUSD.forEach(m=>{
-      html += '<tr><td><strong>'+m.desc+'</strong></td>'
+      html += '<tr><td><strong>'+esc(m.desc)+'</strong></td>'
         +'<td><span style="background:var(--blue-l);color:var(--blue);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">'+(m.cat||'')+'</span></td>'
         +'<td style="color:var(--t2);font-size:12px">'+m.fecha+'</td>'
         +'<td style="text-align:right">'
@@ -5015,7 +5056,7 @@ function ccRenderTabCuotas(c, ciclos) {
   const total = cc.reduce((s,m)=>s+m.cuotaMonto,0);
   let html = '<div class="tbl-wrap"><table><thead><tr><th>Descripción</th><th>Cuota</th><th>Monto total</th><th style="text-align:right">Mensualidad</th><th></th></tr></thead><tbody>';
   cc.forEach(m=>{
-    html += `<tr><td><strong>${m.desc}</strong></td>
+    html += `<tr><td><strong>${esc(m.desc)}</strong></td>
       <td><span style="background:var(--amber-l);color:var(--amber);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">${m.numCuota} / ${m.totalCuotas}</span></td>
       <td style="color:var(--t2);font-family:'DM Mono',monospace">${fmt(m.monto)}</td>
       <td style="text-align:right;font-weight:600;font-family:'DM Mono',monospace;color:#A32D2D">${fmt(m.cuotaMonto)}</td>
@@ -5037,8 +5078,8 @@ function ccRenderTabTodos(c, ciclos) {
     const f = parseLocalDateCC(m.fecha);
     let cicloLabel = 'Sin ciclo';
     for(let i=0;i<ciclos.length;i++) if(f>=ciclos[i].inicio&&f<=ciclos[i].corte){cicloLabel=`Pagar antes del ${fmtDateCC(ciclos[i].pago)}`;break;}
-    html += `<tr><td><strong>${m.desc}</strong> <span style="font-size:11px;color:var(--t3)">(${m.fecha})</span></td>
-      <td><span style="background:var(--blue-l);color:var(--blue);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">${m.cat||'Gasto'}</span></td>
+    html += `<tr><td><strong>${esc(m.desc)}</strong> <span style="font-size:11px;color:var(--t3)">(${esc(m.fecha)})</span></td>
+      <td><span style="background:var(--blue-l);color:var(--blue);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">${esc(m.cat||'Gasto')}</span></td>
       <td style="font-size:12px;color:var(--t2)">${cicloLabel}</td>
       <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:600;color:#A32D2D">${fmt(m.monto)}</td></tr>`;
   });
@@ -5048,7 +5089,7 @@ function ccRenderTabTodos(c, ciclos) {
       const ci=m.cicloStart+n;
       if(ci<0||ci>=ciclos.length) continue;
       const ciclo=ciclos[ci];
-      html += `<tr><td><strong>${m.desc}</strong> <span style="font-size:11px;color:var(--t3)">(cuota ${n+1}/${m.totalCuotas})</span></td>
+      html += `<tr><td><strong>${esc(m.desc)}</strong> <span style="font-size:11px;color:var(--t3)">(cuota ${n+1}/${m.totalCuotas})</span></td>
         <td><span style="background:var(--amber-l);color:var(--amber);font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">Cuota</span></td>
         <td style="font-size:12px;color:var(--t2)">Pagar antes del ${fmtDateCC(ciclo.pago)}</td>
         <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:600;color:#A32D2D">${fmt(m.monto/m.totalCuotas)}</td></tr>`;
@@ -5085,8 +5126,8 @@ function ccRenderHistorial(c) {
       : isUSD
       ? '<span style="background:var(--green-l);color:#085041;font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">Cargo USD</span>'
       : '<span style="background:var(--red-l);color:#791F1F;font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px">Cargo</span>';
-    html += `<tr><td style="color:var(--t2);font-size:12px">${m.fecha||''}</td>
-      <td><strong>${m.desc}</strong>${m.cat?` <span style="font-size:11px;color:var(--t3)">(${m.cat})</span>`:''}</td>
+    html += `<tr><td style="color:var(--t2);font-size:12px">${esc(m.fecha||'')}</td>
+      <td><strong>${esc(m.desc)}</strong>${m.cat?` <span style="font-size:11px;color:var(--t3)">(${esc(m.cat)})</span>`:''}</td>
       <td>${label}</td>
       <td style="text-align:right;font-weight:600;font-family:'DM Mono',monospace;color:${color}">${montoCell}</td>
       <td><button class="xb" onclick="ccDelMov('${m.id}')">&#x2715;</button></td></tr>`;
@@ -5817,7 +5858,7 @@ function renderPresupuesto() {
   const formGrid = document.getElementById('presFormGrid');
   formGrid.innerHTML = catGastos.map(cat=>`
     <div style="background:var(--sur2);border-radius:var(--r2);padding:12px;border:1px solid var(--bor)">
-      <div style="font-size:12px;font-weight:600;color:var(--t2);margin-bottom:6px">📕 ${cat}</div>
+      <div style="font-size:12px;font-weight:600;color:var(--t2);margin-bottom:6px">📕 ${esc(cat)}</div>
       <input type="number" id="pres_${cat.replace(/[^a-z0-9]/gi,'_')}" value="${pres[cat]||''}" placeholder="S/ presupuesto" min="0" step="0.01" style="font-size:13px">
     </div>`).join('');
 
@@ -5938,8 +5979,8 @@ function renderPresupuesto() {
         <div style="margin-top:6px;display:flex;flex-direction:column;gap:3px">
           ${detalle.map(t=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:var(--sur);border-radius:6px;border:1px solid ${t.fromCC?'rgba(83,74,183,0.18)':'var(--bor)'}">
             <div style="flex:1;min-width:0">
-              <div style="font-size:12px;color:var(--t1);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.desc||'Sin descripción'}</div>
-              <div style="font-size:10px;color:var(--t3);margin-top:1px">${t.fecha} · ${t.accountName||'Sin cuenta'}${t.fromCC?` <span style="background:var(--purple-l);color:var(--purple);font-size:9px;font-weight:700;padding:1px 5px;border-radius:10px;margin-left:3px">CC</span>`:''}</div>
+              <div style="font-size:12px;color:var(--t1);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.desc||'Sin descripción')}</div>
+              <div style="font-size:10px;color:var(--t3);margin-top:1px">${esc(t.fecha)} · ${esc(t.accountName||'Sin cuenta')}${t.fromCC?` <span style="background:var(--purple-l);color:var(--purple);font-size:9px;font-weight:700;padding:1px 5px;border-radius:10px;margin-left:3px">CC</span>`:''}</div>
             </div>
             <span style="font-size:12px;font-weight:700;font-family:'DM Mono',monospace;color:#A32D2D;white-space:nowrap;margin-left:10px">-${fmt(t.monto)}</span>
           </div>`).join('')}
@@ -5950,7 +5991,7 @@ function renderPresupuesto() {
       </details>`:'<div style="font-size:11px;color:var(--t3);margin-top:6px;padding-top:6px;border-top:1px solid var(--bor)">Sin gastos registrados en este mes</div>';
     return `<div style="background:var(--sur2);border-radius:var(--r2);padding:10px 12px;border:1px solid var(--bor)">
       <div style="display:flex;justify-content:space-between;margin-bottom:5px">
-        <span style="font-size:12px;font-weight:600;color:var(--t1)">📕 ${cat}</span>
+        <span style="font-size:12px;font-weight:600;color:var(--t1)">📕 ${esc(cat)}</span>
         <span style="font-size:11px;font-weight:600;color:${color}">${estado} · ${pctReal.toFixed(0)}%</span>
       </div>
       <div class="pbar-w"><div class="pbar ${pctReal>100?'over':pctReal>80?'warn':'ok'}" style="width:${pct}%"></div></div>
@@ -5969,7 +6010,7 @@ function renderPresupuesto() {
     const disp=p-g; const pct=p>0?(g/p*100):0;
     const color=pct>100?'#A32D2D':pct>80?'#EF9F27':'#0F6E56';
     return `<tr>
-      <td style="font-weight:500">📕 ${cat}</td>
+      <td style="font-weight:500">📕 ${esc(cat)}</td>
       <td class="am-b">${fmt(p)}</td>
       <td class="am-n">${fmt(g)}</td>
       <td style="color:${disp>=0?'#0F6E56':'#A32D2D'};font-family:'DM Mono',monospace;font-weight:500">${fmt(disp)}</td>
@@ -6075,9 +6116,9 @@ function renderMetas(){
     return `<div class="card" style="border-top:4px solid ${meta.color}">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px">
         <div style="display:flex;align-items:center;gap:10px">
-          <span style="font-size:28px">${meta.icono}</span>
+          <span style="font-size:28px">${esc(meta.icono)}</span>
           <div>
-            <div style="font-size:14px;font-weight:700;color:var(--t1)">${meta.nombre}</div>
+            <div style="font-size:14px;font-weight:700;color:var(--t1)">${esc(meta.nombre)}</div>
             ${diasRest?`<div style="font-size:11px;color:var(--t3);margin-top:2px">${diasRest}</div>`:''}
           </div>
         </div>
@@ -6109,10 +6150,10 @@ function refreshFCSelects(){
   const filtSel=document.getElementById('fcFiltCuenta');
   if(!sel) return;
   const val=sel.value;
-  sel.innerHTML='<option value="">-- Selecciona --</option>'+accounts.map(a=>`<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+  sel.innerHTML='<option value="">-- Selecciona --</option>'+accounts.map(a=>`<option value="${a.id}">${esc(a.icon)} ${esc(a.name)}</option>`).join('');
   if(val) sel.value=val;
   const filtVal=filtSel.value;
-  filtSel.innerHTML='<option value="">Todas</option>'+accounts.map(a=>`<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+  filtSel.innerHTML='<option value="">Todas</option>'+accounts.map(a=>`<option value="${a.id}">${esc(a.icon)} ${esc(a.name)}</option>`).join('');
   if(filtVal) filtSel.value=filtVal;
 }
 function getSaldoCuenta(accountId){
@@ -6253,9 +6294,9 @@ function renderFlujoCaja(){
   tbody.innerHTML=rows.map((f,idx)=>`<tr>
     <td style="font-size:11px;color:var(--t3)">${rows.length-idx}</td>
     <td style="font-size:12px;color:var(--t3);white-space:nowrap">${fdate(f.fecha)}</td>
-    <td style="max-width:160px">${f.desc}</td>
-    <td style="font-size:12px;color:var(--t2)">${f.cat}</td>
-    <td style="font-size:12px">${f.accountIcon} ${f.accountName}</td>
+    <td style="max-width:160px">${esc(f.desc)}</td>
+    <td style="font-size:12px;color:var(--t2)">${esc(f.cat)}</td>
+    <td style="font-size:12px">${esc(f.accountIcon)} ${esc(f.accountName)}</td>
     <td><span class="badge ${f.tipo==='entrada'?'ing':'gas'}">${f.tipo==='entrada'?'💚 Entrada':'❤️ Salida'}</span></td>
     <td style="font-family:'DM Mono',monospace;font-size:12px;color:var(--t2)">${fmt(f.saldoAntes)}</td>
     <td class="${f.tipo==='entrada'?'am-p':'am-n'}">${f.tipo==='entrada'?'+':'-'}${fmt(f.monto)}</td>
@@ -6292,7 +6333,7 @@ function calcCuotaPrs() {
 function refreshPrsSelects() {
   const sel=document.getElementById('prsCuenta'); if(!sel) return;
   const val=sel.value;
-  sel.innerHTML='<option value="">-- Sin débito automático --</option>'+accounts.map(a=>`<option value="${a.id}">${a.icon} ${a.name}</option>`).join('');
+  sel.innerHTML='<option value="">-- Sin débito automático --</option>'+accounts.map(a=>`<option value="${a.id}">${esc(a.icon)} ${esc(a.name)}</option>`).join('');
   if(val) sel.value=val;
 }
 function addPrestamo() {
@@ -6377,7 +6418,7 @@ function showPrsDetail(id) {
   }
   container.innerHTML=`<div class="detail-panel">
     <div class="card-head">
-      <div><div class="card-title">🏦 ${p.nombre} — ${p.banco}</div><div class="card-sub">Detalle del préstamo y cronograma</div></div>
+      <div><div class="card-title">🏦 ${esc(p.nombre)} — ${esc(p.banco)}</div><div class="card-sub">Detalle del préstamo y cronograma</div></div>
       <button class="btn btn-sm" onclick="document.getElementById('prsDetailContainer').innerHTML=''">Cerrar ✕</button>
     </div>
     <div class="kg4" style="margin-bottom:14px">
@@ -6430,8 +6471,8 @@ function renderPrestamos() {
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
         <div style="width:40px;height:40px;background:var(--amber-l);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px">🏦</div>
         <div>
-          <div style="font-size:14px;font-weight:700;color:var(--t1)">${p.nombre}</div>
-          <div style="font-size:11px;color:var(--t3)">${p.banco||'—'} · ${p.tasa}% anual</div>
+          <div style="font-size:14px;font-weight:700;color:var(--t1)">${esc(p.nombre)}</div>
+          <div style="font-size:11px;color:var(--t3)">${esc(p.banco||'—')} · ${p.tasa}% anual</div>
         </div>
       </div>
       <div class="kg2" style="gap:8px;margin-bottom:10px">
@@ -7011,8 +7052,8 @@ function renderInversiones() {
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-size:26px">${info.icon}</span>
           <div>
-            <div style="font-size:14px;font-weight:700">${inv.nombre}</div>
-            <div style="font-size:11px;color:var(--t3)">${inv.tipo} · ${inv.moneda}</div>
+            <div style="font-size:14px;font-weight:700">${esc(inv.nombre)}</div>
+            <div style="font-size:11px;color:var(--t3)">${inv.tipo} · ${esc(inv.moneda)}</div>
           </div>
         </div>
         <div style="display:flex;gap:4px">
@@ -7161,7 +7202,6 @@ async function analizarConIA() {
     const b64data=base64.split(',')[1];
     const mediaType=base64.split(';')[0].split(':')[1];
 
-    // Usar proxy de Claude.ai que evita el bloqueo CORS
     const apiKey = window._anthropicKey || localStorage.getItem('anthropicApiKey') || '';
     if(!apiKey){
       res.innerHTML=`<div style="background:var(--amber-l);border-radius:var(--r2);padding:14px;border:1px solid #FAC775">
@@ -7172,37 +7212,10 @@ async function analizarConIA() {
       return;
     }
 
-    const resp=await fetch('https://api.anthropic.com/v1/messages',{
-      method:'POST',
-      headers:{
-        'Content-Type':'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version':'2023-06-01',
-        'anthropic-dangerous-direct-browser-calls':'true'
-      },
-      body:JSON.stringify({
-        model:'claude-sonnet-4-20250514',
-        max_tokens:1000,
-        messages:[{
-          role:'user',
-          content:[
-            {type:'image',source:{type:'base64',media_type:mediaType,data:b64data}},
-            {type:'text',text:'Analiza este comprobante de compra, ticket o boleta de pago. Extrae: 1) Monto total pagado (solo el número), 2) Descripción corta del establecimiento o producto, 3) Fecha en formato YYYY-MM-DD (o cadena vacía si no se ve), 4) Categoría sugerida entre: Alimentación, Vivienda/Alquiler, Transporte, Salud, Educación, Entretenimiento, Ropa, Servicios, Tecnología, Otro. Responde ÚNICAMENTE en JSON sin bloques de código ni texto adicional: {"monto": 0, "descripcion": "", "fecha": "", "categoria": ""}'}
-          ]
-        }]
-      })
-    });
-
-    if(!resp.ok){
-      let errMsg='Error '+resp.status;
-      try{const e=await resp.json();errMsg=e?.error?.message||errMsg;}catch(x){}
-      if(resp.status===401) errMsg='Clave API inválida. Verifica que sea correcta.';
-      if(resp.status===403) errMsg='Sin permisos. Verifica que tu clave API tenga acceso a Claude.';
-      throw new Error(errMsg);
-    }
-
-    const data=await resp.json();
-    const text=data.content?.[0]?.text||'{}';
+    const text=(await llamarClaude([
+      {type:'image',source:{type:'base64',media_type:mediaType,data:b64data}},
+      {type:'text',text:'Analiza este comprobante de compra, ticket o boleta de pago. Extrae: 1) Monto total pagado (solo el número), 2) Descripción corta del establecimiento o producto, 3) Fecha en formato YYYY-MM-DD (o cadena vacía si no se ve), 4) Categoría sugerida entre: Alimentación, Vivienda/Alquiler, Transporte, Salud, Educación, Entretenimiento, Ropa, Servicios, Tecnología, Otro. Responde ÚNICAMENTE en JSON sin bloques de código ni texto adicional: {"monto": 0, "descripcion": "", "fecha": "", "categoria": ""}'}
+    ],2000))||'{}';
     let parsed;
     try{parsed=JSON.parse(text.replace(/```json|```/g,'').trim());}catch(e){parsed=null;}
     if(parsed&&parsed.monto>0){
@@ -7215,11 +7228,11 @@ async function analizarConIA() {
           <div class="kc"><div class="kl">Monto detectado</div><div class="kv n" style="font-size:26px">S/ ${(+parsed.monto).toFixed(2)}</div></div>
           <div style="background:var(--sur2);border-radius:var(--r2);padding:10px 12px">
             <div style="font-size:11px;color:var(--t3);margin-bottom:3px">Descripción</div>
-            <div style="font-weight:500">${parsed.descripcion||'Sin descripción'}</div>
+            <div style="font-weight:500">${esc(parsed.descripcion||'Sin descripción')}</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             ${parsed.fecha?`<span style="background:var(--blue-l);color:#0C447C;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">📅 ${parsed.fecha}</span>`:''}
-            <span style="background:var(--amber-l);color:#633806;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">🏷️ ${parsed.categoria||'Sin categoría'}</span>
+            <span style="background:var(--amber-l);color:#633806;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600">🏷️ ${esc(parsed.categoria||'Sin categoría')}</span>
           </div>
           <button class="btn btn-red" style="width:100%" onclick="abrirModalCapturaGasto()">
             <svg viewBox="0 0 24 24" style="width:13px;height:13px;stroke:white;fill:none;stroke-width:2"><polyline points="20 6 9 17 4 12"></polyline></svg>
@@ -7245,7 +7258,7 @@ async function analizarConIA() {
     }
     res.innerHTML=`<div style="background:var(--red-l);border-radius:var(--r2);padding:14px;border:1px solid #F7C1C1">
       <div style="font-size:13px;font-weight:600;color:#791F1F">❌ Error al analizar</div>
-      <div style="font-size:12px;color:#A32D2D;margin-top:4px">${msg}</div>
+      <div style="font-size:12px;color:#A32D2D;margin-top:4px">${esc(msg)}</div>
       ${hint}
     </div>`;
   }
@@ -7255,14 +7268,14 @@ function abrirModalCapturaGasto() {
   const r=_capturaResult;
   if(!r) return;
   const catMatch=catGastos.find(c=>c.toLowerCase()===r.categoria?.toLowerCase())||catGastos[0];
-  const catOpts=catGastos.map(c=>`<option value="${c}" ${c===catMatch?'selected':''}>${c}</option>`).join('');
-  const cuentaOpts=accounts.map(a=>`<option value="${a.id}">${a.icon} ${a.name} (${fmt(a.balance)})</option>`).join('');
+  const catOpts=catGastos.map(c=>`<option value="${esc(c)}" ${c===catMatch?'selected':''}>${esc(c)}</option>`).join('');
+  const cuentaOpts=accounts.map(a=>`<option value="${a.id}">${esc(a.icon)} ${esc(a.name)} (${fmt(a.balance)})</option>`).join('');
   document.getElementById('capturaModalForm').innerHTML=`
     <div class="fg fg2" style="margin-bottom:10px">
-      <div><span class="fl">Fecha</span><input type="date" id="cgFecha" value="${r.fecha||today()}"></div>
+      <div><span class="fl">Fecha</span><input type="date" id="cgFecha" value="${esc(r.fecha||today())}"></div>
       <div><span class="fl">Monto (S/)</span><input type="number" id="cgMonto" value="${(+r.monto).toFixed(2)}" step="0.01"></div>
     </div>
-    <div style="margin-bottom:10px"><span class="fl">Descripción</span><input type="text" id="cgDesc" value="${r.descripcion||''}"></div>
+    <div style="margin-bottom:10px"><span class="fl">Descripción</span><input type="text" id="cgDesc" value="${esc(r.descripcion||'')}"></div>
     <div class="fg fg2" style="margin-bottom:10px">
       <div><span class="fl">Categoría</span><select id="cgCat">${catOpts}</select></div>
       <div><span class="fl">Cuenta origen</span><select id="cgCuenta"><option value="">-- Sin descontar --</option>${cuentaOpts}</select></div>
@@ -7356,15 +7369,15 @@ function renderCaptura() {
     ${gastosConFoto.sort((a,b)=>b.fecha>a.fecha?1:-1).map(g=>`
     <div class="card" style="padding:10px;position:relative">
       <div style="position:relative;margin-bottom:8px">
-        <img src="${g.fotoBase64}" style="width:100%;height:90px;object-fit:cover;border-radius:6px;border:1px solid var(--bor);cursor:pointer;display:block" onclick="verFotoCap('${g.id}')">
+        <img src="${esc(g.fotoBase64)}" style="width:100%;height:90px;object-fit:cover;border-radius:6px;border:1px solid var(--bor);cursor:pointer;display:block" onclick="verFotoCap('${g.id}')">
         <button onclick="eliminarGastoFoto('${g.id}')" style="position:absolute;top:4px;right:4px;background:rgba(163,45,45,0.88);color:white;border:none;border-radius:50%;width:26px;height:26px;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.3)" title="Eliminar este gasto">✕</button>
       </div>
-      <div style="font-size:12px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${g.desc}</div>
+      <div style="font-size:12px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${esc(g.desc)}</div>
       <div style="display:flex;justify-content:space-between;margin-top:4px">
-        <span style="font-size:11px;color:var(--t3)">${g.cat}</span>
+        <span style="font-size:11px;color:var(--t3)">${esc(g.cat)}</span>
         <span style="font-size:12px;font-weight:700;color:#A32D2D;font-family:'DM Mono',monospace">-${fmt(g.monto)}</span>
       </div>
-      <div style="font-size:10px;color:var(--t3);margin-top:2px">${g.fecha}</div>
+      <div style="font-size:10px;color:var(--t3);margin-top:2px">${esc(g.fecha)}</div>
     </div>`).join('')}
   </div>`;
 }
@@ -7387,7 +7400,7 @@ function verFotoCap(id) {
   const g=txs.find(t=>t.id===parseInt(id));
   if(g&&g.fotoBase64){
     const w=window.open('','_blank');
-    w.document.write(`<html><body style="margin:0;background:#000;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="${g.fotoBase64}" style="max-width:100%;max-height:100vh;object-fit:contain"></body></html>`);
+    w.document.write(`<html><body style="margin:0;background:#000;display:flex;align-items:center;justify-content:center;min-height:100vh"><img src="${esc(g.fotoBase64)}" style="max-width:100%;max-height:100vh;object-fit:contain"></body></html>`);
   }
 }
 
@@ -7469,10 +7482,10 @@ function renderNotifList() {
   const bgColores = {danger:'var(--red-l)',warning:'var(--amber-l)',success:'var(--green-l)',info:'var(--blue-l)'};
   cont.innerHTML = notificaciones.map(n=>`
     <div style="padding:10px 16px;border-bottom:1px solid var(--bor);display:flex;gap:10px;align-items:flex-start">
-      <span style="font-size:18px;line-height:1.4">${n.icono}</span>
+      <span style="font-size:18px;line-height:1.4">${esc(n.icono)}</span>
       <div>
-        <div style="font-size:12px;font-weight:700;color:${colores[n.tipo]||'var(--t1)'}">${n.titulo}</div>
-        <div style="font-size:11px;color:var(--t2);margin-top:2px">${n.msg}</div>
+        <div style="font-size:12px;font-weight:700;color:${colores[n.tipo]||'var(--t1)'}">${esc(n.titulo)}</div>
+        <div style="font-size:11px;color:var(--t2);margin-top:2px">${esc(n.msg)}</div>
       </div>
     </div>`).join('');
 }
@@ -7765,7 +7778,7 @@ function renderCashflow() {
   // Compromisos fijos
   document.getElementById('cfCompromisosGrid').innerHTML = fijos.length
     ? fijos.map(f=>`<div style="background:var(--sur2);border-radius:var(--r2);padding:10px 14px;border:1px solid var(--bor);display:flex;justify-content:space-between;align-items:center">
-        <div><div style="font-size:12px;font-weight:600">${f.desc}</div><div style="font-size:10px;color:var(--t3)">${f.cat}${f.fromCC?' · 💳 TC':''}</div></div>
+        <div><div style="font-size:12px;font-weight:600">${esc(f.desc)}</div><div style="font-size:10px;color:var(--t3)">${esc(f.cat)}${f.fromCC?' · 💳 TC':''}</div></div>
         <span style="font-family:'DM Mono',monospace;font-weight:700;color:#A32D2D;font-size:13px">-${fmt(f.monto)}/mes</span>
       </div>`).join('')
     : '<div class="empty" style="grid-column:1/-1;padding:20px">Registra más gastos para detectar compromisos recurrentes automáticamente.</div>';
@@ -7844,7 +7857,7 @@ function renderPlanDeudas() {
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-size:22px">${i===0?'🎯':i===1?'2️⃣':'3️⃣'}</span>
           <div>
-            <div style="font-weight:700;font-size:14px">${d.nombre}</div>
+            <div style="font-weight:700;font-size:14px">${esc(d.nombre)}</div>
             <div style="font-size:11px;color:var(--t2)">${d.tipo} · ${deudaStrategy==='avalanche'?'Tasa':'Saldo'}: ${deudaStrategy==='avalanche'?(d.tasaMensual*100).toFixed(2)+'%/mes':fmt(d.saldo)}</div>
           </div>
         </div>
@@ -7881,7 +7894,7 @@ function renderPlanDeudas() {
     if(mes<=12) cronograma.push({mes,total:saldos.reduce((s,v)=>s+v,0),pagos:rowPagos});
   }
 
-  document.getElementById('deudasCronograma').innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>Mes</th>${deudas.map(d=>`<th>${d.nombre}</th>`).join('')}<th style="text-align:right">Deuda total</th></tr></thead><tbody>
+  document.getElementById('deudasCronograma').innerHTML = `<div class="tbl-wrap"><table><thead><tr><th>Mes</th>${deudas.map(d=>`<th>${esc(d.nombre)}</th>`).join('')}<th style="text-align:right">Deuda total</th></tr></thead><tbody>
     ${cronograma.map(r=>`<tr>
       <td style="font-weight:600">M${r.mes}</td>
       ${r.pagos.map(p=>`<td style="font-size:12px">${p.saldo>0?fmt(p.saldo):'<span style="color:#0F6E56;font-weight:700">✅ LIBRE</span>'}</td>`).join('')}
@@ -8019,7 +8032,7 @@ function renderResumenMensual() {
     return `<div style="display:flex;align-items:center;gap:10px">
       <span style="font-size:16px;min-width:22px">${['🥇','🥈','🥉','4️⃣','5️⃣'][i]}</span>
       <div style="flex:1">
-        <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:3px"><span>${c}</span><span style="font-family:'DM Mono',monospace">${fmt(g)}</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:3px"><span>${esc(c)}</span><span style="font-family:'DM Mono',monospace">${fmt(g)}</span></div>
         <div class="pbar-w"><div class="pbar ok" style="width:${pct}%;background:#185FA5"></div></div>
       </div>
     </div>`;
@@ -8068,9 +8081,7 @@ DATOS:
 Responde con exactamente este formato JSON (sin bloques de código):
 {"recomendaciones":[{"icono":"emoji","titulo":"Título corto","detalle":"Explicación concreta de máx 2 oraciones con números específicos","prioridad":"alta|media|baja"}]}`;
 
-    const resp=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:1000,messages:[{role:'user',content:prompt}]})});
-    const data=await resp.json();
-    const text=(data.content?.[0]?.text||'{}').replace(/```json|```/g,'').trim();
+    const text=((await llamarClaude(prompt,4000))||'{}').replace(/```json|```/g,'').trim();
     const parsed=JSON.parse(text);
     const recoms=parsed.recomendaciones||[];
     const priorColor={alta:'#A32D2D',media:'#854F0B',baja:'#0F6E56'};
@@ -8078,15 +8089,19 @@ Responde con exactamente este formato JSON (sin bloques de código):
     div.innerHTML=`<div style="display:flex;flex-direction:column;gap:10px">
       ${recoms.map(r=>`<div style="background:${priorBg[r.prioridad]||'var(--sur2)'};border-radius:var(--r2);padding:14px 16px;border:1px solid ${r.prioridad==='alta'?'rgba(163,45,45,0.2)':r.prioridad==='media'?'rgba(133,79,11,0.2)':'rgba(15,110,86,0.15)'}">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">
-          <span style="font-size:22px">${r.icono}</span>
-          <div style="font-size:13px;font-weight:700;flex:1">${r.titulo}</div>
-          <span style="font-size:10px;font-weight:700;color:${priorColor[r.prioridad]||'var(--t2)'};background:white;padding:2px 8px;border-radius:20px;text-transform:uppercase">${r.prioridad}</span>
+          <span style="font-size:22px">${esc(r.icono)}</span>
+          <div style="font-size:13px;font-weight:700;flex:1">${esc(r.titulo)}</div>
+          <span style="font-size:10px;font-weight:700;color:${priorColor[r.prioridad]||'var(--t2)'};background:white;padding:2px 8px;border-radius:20px;text-transform:uppercase">${esc(r.prioridad)}</span>
         </div>
-        <div style="font-size:12px;color:var(--t2);line-height:1.6;margin-left:30px">${r.detalle}</div>
+        <div style="font-size:12px;color:var(--t2);line-height:1.6;margin-left:30px">${esc(r.detalle)}</div>
       </div>`).join('')}
     </div>`;
   } catch(e) {
-    div.innerHTML=`<div style="background:var(--amber-l);border-radius:var(--r2);padding:14px;font-size:13px;color:#633806">⚠️ No se pudo generar el análisis. Verifica tu conexión e intenta de nuevo.</div>`;
+    if(e.code==='NO_KEY'){
+      div.innerHTML=`<div style="background:var(--amber-l);border-radius:var(--r2);padding:14px;font-size:13px;color:#633806">🔑 Para usar el análisis con IA, guarda primero tu clave API de Anthropic (en la sección de captura de comprobantes).</div>`;
+      return;
+    }
+    div.innerHTML=`<div style="background:var(--amber-l);border-radius:var(--r2);padding:14px;font-size:13px;color:#633806">⚠️ No se pudo generar el análisis. ${esc(e.message||'Verifica tu conexión e intenta de nuevo.')}</div>`;
   }
 }
 
@@ -8113,7 +8128,7 @@ function exportarResumenPDF() {
   </div>
   <h2>Gastos por categoría</h2>
   <table><thead><tr><th>Categoría</th><th style="text-align:right">Monto</th><th style="text-align:right">% del total</th></tr></thead><tbody>
-  ${Object.entries(bycat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${c}</td><td style="text-align:right;font-family:monospace">S/ ${v.toFixed(2)}</td><td style="text-align:right">${totalG>0?(v/totalG*100).toFixed(1):0}%</td></tr>`).join('')}
+  ${Object.entries(bycat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${esc(c)}</td><td style="text-align:right;font-family:monospace">S/ ${v.toFixed(2)}</td><td style="text-align:right">${totalG>0?(v/totalG*100).toFixed(1):0}%</td></tr>`).join('')}
   <tr style="background:#f5f5f3;font-weight:700"><td>TOTAL</td><td style="text-align:right;font-family:monospace">S/ ${totalG.toFixed(2)}</td><td style="text-align:right">100%</td></tr>
   </tbody></table>
   <p style="font-size:11px;color:#aaa;margin-top:24px;text-align:center">Generado por FinanzenPro · ${new Date().toLocaleString('es-PE')}</p>
