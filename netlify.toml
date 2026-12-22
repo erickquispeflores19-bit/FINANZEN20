@@ -3,6 +3,12 @@
   publish = "."
   functions = "netlify/functions"
 
+# Clave WEB de Firebase (la misma de index.html). Es pública por diseño: el navegador la necesita y los datos los
+# protegen las reglas de Firebase. Excepción SOLO para este valor; el escáner sigue activo para todo lo demás.
+# Aquí nunca va la llave de la cuenta de servicio ni la clave del conector.
+[build.environment]
+  SECRETS_SCAN_SMART_DETECTION_OMIT_VALUES = "AIzaSyCoj-pZQQzor3gm5EU7HN-ZJV4qUYAwXTc"
+
 # publish = "." publica todo lo que hay en la carpeta. Estas rutas no tienen por qué responder
 # (el código fuente de la función se ejecuta en /.netlify/functions/..., CON punto: esa ruta no la tocan).
 # Netlify sirve las rutas en minúsculas: por eso van en minúsculas.

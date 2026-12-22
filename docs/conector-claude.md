@@ -60,6 +60,6 @@ enlace con token. Lo que sí hace falta es que **Storage esté activado** en el 
 1. Unir la rama a `main` (o publicar desde tu compu, como haces con el ERP).
 2. Poner las variables de arriba en Netlify antes o justo después de publicar.
 3. En Claude: Configuración → Conectores → Agregar conector personalizado, con la URL
-   `https://resonant-narwhal-b37efc.netlify.app/.netlify/functions/claude-conector?clave=TU_CLAVE`
+   `https://bejewelled-pony-2f916d.netlify.app/.netlify/functions/claude-conector?clave=TU_CLAVE`
 
 Para cortarle el acceso a Claude: cambia o borra `CLAUDE_CONECTOR_CLAVE` en Netlify.
