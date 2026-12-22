@@ -12,9 +12,10 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <!-- ══ FIREBASE SDK ══ -->
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-         signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+         signOut, onAuthStateChanged, EmailAuthProvider,
+         reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getFirestore, doc, setDoc, getDoc, collection,
          getDocs, deleteDoc, updateDoc, query, where, runTransaction }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
@@ -44,7 +45,22 @@ window._fbFns  = {
   onAuthStateChanged,
   doc, setDoc, getDoc, collection,
   getDocs, deleteDoc, updateDoc, query, where, runTransaction,
-  ref, uploadBytes, getDownloadURL
+  ref, uploadBytes, getDownloadURL,
+  EmailAuthProvider, reauthenticateWithCredential, updatePassword
+};
+
+// Crea un usuario desde el panel admin SIN cerrar la sesión del admin
+// (usa una instancia secundaria de Firebase Auth y la descarta al terminar).
+window._fbCrearUsuarioSecundario = async function(email, pass) {
+  const secApp  = initializeApp(firebaseConfig, 'secundaria-' + Date.now());
+  const secAuth = getAuth(secApp);
+  try {
+    const cred = await createUserWithEmailAndPassword(secAuth, email, pass);
+    return cred.user.uid;
+  } finally {
+    try { await signOut(secAuth); } catch(e) {}
+    try { await deleteApp(secApp); } catch(e) {}
+  }
 };
 
 onAuthStateChanged(auth, async (user) => {
@@ -3043,9 +3059,16 @@ async function doLogin() {
 }
 
 window._fbEnterApp = async function(firebaseUser) {
-  // Detectar si es el usuario admin por email
-   const ADMIN_EMAILS = ['admin@finanzen20.com', 'erickquispeflores19@gmail.com'];
-  if (ADMIN_EMAILS.includes((firebaseUser.email || '').toLowerCase())) {
+  // Detectar admin: existe el documento admins/{uid} (lo crea el dueño en la consola de Firebase).
+  // Las reglas de Firestore usan el mismo documento, así que esto solo decide qué se MUESTRA;
+  // aunque alguien fuerce isAdmin=true en su navegador, el servidor le negará los cambios.
+  let esAdminServidor = false;
+  try {
+    const { doc, getDoc } = window._fbFns;
+    const adminSnap = await getDoc(doc(window._fbDb, 'admins', firebaseUser.uid));
+    esAdminServidor = adminSnap.exists();
+  } catch(e) { esAdminServidor = false; }
+  if (esAdminServidor) {
     isAdmin = true;
     currentUser = { id: firebaseUser.uid, nombre: 'Administrador', email: 'admin', plan:'activo', colorIdx:0 };
     _enterAppLocal();
@@ -3466,9 +3489,7 @@ async function adminCrearUsuario() {
   if (!nombre||!email||!pass){errEl.textContent='⚠️ Completa todos los campos';errEl.style.display='block';return;}
   if (pass.length<6){errEl.textContent='⚠️ La contraseña debe tener mínimo 6 caracteres';errEl.style.display='block';return;}
   try {
-    const { createUserWithEmailAndPassword } = window._fbFns;
-    const cred = await createUserWithEmailAndPassword(window._fbAuth, email, pass);
-    const newUid = cred.user.uid;
+    const newUid = await window._fbCrearUsuarioSecundario(email, pass);
     const { doc, setDoc } = window._fbFns;
     await setDoc(doc(window._fbDb, 'usuarios', newUid, 'perfil', 'info'), { nombre, email, plan, colorIdx: allUsersCache.length, creado: new Date().toISOString(), uid: newUid });
     renderAdminUsers(); updateAdminStats(); adminLimpiarForm();
@@ -3514,21 +3535,28 @@ async function adminVerDatos(uid, nombre) {
 }
 
 async function adminCambiarPass() {
+  // Cambia la contraseña REAL de la cuenta admin en Firebase Auth.
+  // Ya no se guarda ninguna clave en Firestore (antes: config/admin en texto plano).
   const oldP=document.getElementById('adminOldPass').value;
   const newP=document.getElementById('adminNewPass').value;
   const msg=document.getElementById('adminPassMsg');
+  const show=(ok,t)=>{msg.style.color=ok?'#085041':'#A32D2D';msg.textContent=t;msg.style.display='block';};
+  const user=window._fbAuth.currentUser;
+  if(!user||!user.email){show(false,'❌ Inicia sesión como admin primero');return;}
+  if(!newP||newP.length<8){show(false,'❌ La nueva contraseña debe tener mínimo 8 caracteres');return;}
   try {
-    const { doc, getDoc, setDoc } = window._fbFns;
-    const snap=await getDoc(doc(window._fbDb,'config','admin'));
-    const adminPass=snap.exists()?snap.data().pass:'admin1234';
-    if(oldP!==adminPass){msg.style.color='#A32D2D';msg.textContent='❌ Contraseña actual incorrecta';msg.style.display='block';return;}
-    if(!newP||newP.length<4){msg.style.color='#A32D2D';msg.textContent='❌ Mínimo 4 caracteres';msg.style.display='block';return;}
-    await setDoc(doc(window._fbDb,'config','admin'),{pass:newP});
-    msg.style.color='#085041';msg.textContent='✅ Contraseña actualizada';msg.style.display='block';
+    const { EmailAuthProvider, reauthenticateWithCredential, updatePassword } = window._fbFns;
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, oldP));
+    await updatePassword(user, newP);
+    show(true,'✅ Contraseña actualizada');
     document.getElementById('adminOldPass').value='';
     document.getElementById('adminNewPass').value='';
     setTimeout(()=>msg.style.display='none',3000);
-  } catch(e) { msg.style.color='#A32D2D';msg.textContent='Error: '+e.message;msg.style.display='block'; }
+  } catch(e) {
+    if(e.code==='auth/wrong-password'||e.code==='auth/invalid-credential') show(false,'❌ Contraseña actual incorrecta');
+    else if(e.code==='auth/too-many-requests') show(false,'⚠️ Demasiados intentos. Espera unos minutos.');
+    else show(false,'Error: '+e.message);
+  }
 }
 </script>
 
