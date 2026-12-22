@@ -233,3 +233,75 @@ test("app: suma lo de Claude que no conoce, una sola vez, y no revive lo que el 
   assert.equal(s.txs.length, 1);
   assert.equal(s.accounts[0].balance, 500);
 });
+
+// ---------- El guardado completo de la app: mezcla de Claude + protecciones contra pérdida de datos ----------
+function cargarGuardado(estado, documento) {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const ini = html.indexOf("window._fbSaveUserData = async function");
+  const fin = html.indexOf("function refrescarTrasClaude(");
+  assert.ok(ini > 0 && fin > ini, "el guardado está en index.html");
+  const nube = { doc: documento, escrituras: 0, alLeer: () => {} };
+  const avisos = [];
+  const window = {
+    _fbCurrentUID: UID, _fbDataLoadedUID: UID, _fbDb: {},
+    _fbFns: {
+      doc: (_db, ...partes) => partes.join("/"),
+      runTransaction: async (_db, fn) => {
+        const escrituras = [];
+        await fn({
+          get: async () => { nube.alLeer(); return { exists: () => !!nube.doc, data: () => structuredClone(nube.doc) }; },
+          set: (_ref, d) => escrituras.push(structuredClone(d))
+        });
+        for (const d of escrituras) { nube.doc = d; nube.escrituras++; }
+      }
+    }
+  };
+  const ctx = vm.createContext({
+    window, TextEncoder, setTimeout: (f) => f(), structuredClone, estado: structuredClone(estado),
+    console: { log() {}, warn() {}, error() {} },
+    document: { getElementById: () => null },
+    showSaveIndicator: (x) => avisos.push(x), toast() {}, alert: () => avisos.push("alerta"),
+    _fbMostrarErrorCarga: () => avisos.push("carga-fallida"), refrescarTrasClaude() {}
+  });
+  vm.runInContext(`let { txs, accounts, catIngresos, catGastos } = estado, claudeVistos = [], transfers = [], creditCards = [], ccMovs = [],
+    presupuestos = {}, metas = [], prestamos = [], inversiones = [], MONEDAS = [{}], monedaConfig = MONEDAS[0], isAdmin = false, currentUser = {};
+    ${html.slice(ini, fin)}
+    this.leer = () => ({ txs, accounts });`, ctx);
+  return { window, nube, avisos, ctx, guardar: () => window._fbSaveUserData() };
+}
+
+test("app: al guardar conserva lo que Claude registró con la app abierta", async () => {
+  const { herramienta, db } = armar();
+  await herramienta("registrar_movimiento", { tipo: "gasto", cuenta_id: 1700000000001, categoria: "Transporte", monto: 30, descripcion: "Taxi", codigo: "mov-guardar1" });
+  const app = cargarGuardado(INICIAL[FIN], db.datos.get(FIN));
+  await app.guardar(); await app.guardar();
+  assert.equal(app.nube.doc.txs.length, 2);
+  assert.equal(app.nube.doc.accounts[0].balance, 470);
+  assert.equal(app.avisos.at(-1), "ok");
+});
+
+test("app: si la carga falló, no escribe nada en la nube", async () => {
+  const app = cargarGuardado({ txs: [], accounts: [], catIngresos: [], catGastos: [] }, structuredClone(INICIAL[FIN]));
+  app.window._fbDataLoadedUID = null;
+  await app.guardar();
+  assert.equal(app.nube.escrituras, 0);
+  assert.ok(app.avisos.includes("carga-fallida"));
+});
+
+test("app: si los datos pasan de 1 MB, no guarda, no recorta y no dice que guardó", async () => {
+  const local = structuredClone(INICIAL[FIN]);
+  local.txs = Array.from({ length: 5000 }, (_, i) => ({ id: i, desc: "x".repeat(250) }));
+  const app = cargarGuardado(local, structuredClone(INICIAL[FIN]));
+  await app.guardar();
+  assert.equal(app.nube.escrituras, 0);
+  assert.equal(app.ctx.leer().txs.length, 5000);
+  assert.ok(app.avisos.includes("alerta") && !app.avisos.includes("ok"));
+});
+
+test("app: si se cierra la sesión mientras guarda, no pisa la nube con datos ajenos o vacíos", async () => {
+  const app = cargarGuardado(INICIAL[FIN], structuredClone(INICIAL[FIN]));
+  app.nube.alLeer = () => { app.window._fbDataLoadedUID = null; };
+  await app.guardar();
+  assert.equal(app.nube.escrituras, 0);
+  assert.ok(!app.avisos.includes("ok"));
+});
